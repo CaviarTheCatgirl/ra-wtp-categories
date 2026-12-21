@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RA Want to Play – Custom Categories
 // @namespace    ra-wtp-categories
-// @version      1.17.4
+// @version      1.17.5
 // @author       CaviarTheCatgirl
 // @description  Sort your RetroAchievements "Want to Play Games" list into your own drag-and-drop categories, or automatically by genre or hub, in several switchable views (saved per device/browser).
 // @homepageURL  https://github.com/CaviarTheCatgirl/ra-wtp-categories
@@ -1457,10 +1457,27 @@
     return !!next && !next.disabled && next.getAttribute('aria-disabled') !== 'true';
   }
 
+  // Names of the URL's query parameters. Read from the plain string: in Firefox's userscript
+  // sandbox u.searchParams.keys() "is not iterable", which stopped all other pages from loading.
+  function paramNames(u) {
+    const names = [];
+    for (const part of u.search.replace(/^\?/, '').split('&')) {
+      if (!part) continue;
+      let k = part.split('=')[0].replace(/\+/g, ' ');
+      try {
+        k = decodeURIComponent(k);
+      } catch {
+        /* keep it as it is */
+      }
+      if (!names.includes(k)) names.push(k);
+    }
+    return names;
+  }
+
   function baseUrl() {
     const u = new URL(location.href);
     // keep the filters; drop page number, page size and sorting
-    for (const k of [...u.searchParams.keys()]) {
+    for (const k of paramNames(u)) {
       if (/^page(\[(number|size)\])?$/.test(k) || k === 'sort') u.searchParams.delete(k);
     }
     return u;
@@ -1720,7 +1737,7 @@
     if (!ok) return;
     sessionStorage.setItem(PENDING_REMOVE, JSON.stringify({ id, at: Date.now() }));
     const u = new URL(location.href);
-    for (const k of [...u.searchParams.keys()]) if (/^page(\[number\])?$/.test(k)) u.searchParams.delete(k);
+    for (const k of paramNames(u)) if (/^page(\[number\])?$/.test(k)) u.searchParams.delete(k);
     u.searchParams.set(multi.param, String(n));
     if (multi.fetchSize) u.searchParams.set(SIZE_PARAM, String(multi.fetchSize));
     location.href = u.toString();
