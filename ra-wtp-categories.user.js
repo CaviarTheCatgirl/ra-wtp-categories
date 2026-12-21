@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RA Want to Play – Custom Categories
 // @namespace    ra-wtp-categories
-// @version      1.18.0
+// @version      1.18.1
 // @author       CaviarTheCatgirl
 // @description  Sort your RetroAchievements "Want to Play Games" list into your own drag-and-drop categories, or automatically by genre or hub, in several switchable views (saved per device/browser).
 // @homepageURL  https://github.com/CaviarTheCatgirl/ra-wtp-categories
@@ -15,6 +15,8 @@
 // @grant        GM_setClipboard
 // @grant        GM_info
 // @grant        GM_xmlhttpRequest
+// @grant        unsafeWindow
+// @noframes
 // @connect      retroachievements.org
 // @connect      self
 // @run-at       document-start
@@ -25,6 +27,12 @@
 /* global Sortable */
 (function () {
   'use strict';
+  // Never run inside the hidden frame used to load list pages (see NET.frame)
+  try {
+    if (window.top !== window.self) return;
+  } catch {
+    return;
+  }
 
   const PATH = '/game-list/play';
   const KEY = 'ragc_state_v1';
@@ -1424,14 +1432,62 @@
   // then the page's fetch, then the plain one. The first one that works is used from then on.
   const IS_FIREFOX = /firefox/i.test(navigator.userAgent);
   let netMethod = null;
+  // The page's own window (Firefox: unsafeWindow / wrappedJSObject), or null if we already run in it
+  const pageWin = () => {
+    try {
+      if (typeof unsafeWindow !== 'undefined' && unsafeWindow && unsafeWindow !== window) return unsafeWindow;
+    } catch {
+      /* not granted */
+    }
+    try {
+      return window.wrappedJSObject || null;
+    } catch {
+      return null;
+    }
+  };
   const NET = {
+    // The page's own fetch: sent exactly like the site's requests (origin, referrer, cookies)
+    win: async url => {
+      const w = pageWin();
+      if (!w || typeof w.fetch !== 'function') throw new Error('page fetch not reachable');
+      const r = await w.fetch(String(url));
+      const text = String(await r.text());
+      return { status: r.status, ok: r.ok, url: String(r.url), text };
+    },
+    // Last resort: open the page in a hidden frame – a normal page load, so it always counts as the site
+    frame: url =>
+      new Promise((resolve, reject) => {
+        const f = document.createElement('iframe');
+        f.className = 'ragc-frame';
+        f.setAttribute('aria-hidden', 'true');
+        f.tabIndex = -1;
+        f.style.cssText = 'position:fixed;left:-10000px;top:0;width:800px;height:600px;border:0;visibility:hidden;pointer-events:none';
+        let to = null;
+        const done = (fn, v) => {
+          clearTimeout(to);
+          f.remove();
+          fn(v);
+        };
+        to = setTimeout(() => done(reject, new Error('timeout')), 45000);
+        f.addEventListener('load', () => {
+          try {
+            const d = f.contentDocument;
+            if (!d || !d.documentElement) return done(reject, new Error('frame not readable'));
+            done(resolve, { status: 200, ok: true, url: String(f.contentWindow.location.href), text: d.documentElement.outerHTML });
+          } catch (e) {
+            done(reject, e);
+          }
+        });
+        f.src = url;
+        document.body.append(f);
+      }),
     gm: url =>
       new Promise((resolve, reject) => {
         if (typeof GM_xmlhttpRequest !== 'function') return reject(new Error('GM_xmlhttpRequest not available'));
         GM_xmlhttpRequest({
           method: 'GET',
           url,
-          headers: { Accept: 'text/html' },
+          headers: { Accept: 'text/html', Referer: location.href },
           anonymous: false, // send the login cookie
           timeout: 30000,
           onload: r =>
@@ -1455,7 +1511,9 @@
   // `good(response)` decides whether a method worked; otherwise the next one is tried.
   async function httpGet(url, good = r => r.ok) {
     const abs = new URL(url, location.href).toString();
-    const order = netMethod ? [netMethod] : IS_FIREFOX ? ['gm', 'page', 'plain'] : ['plain', 'gm'];
+    const order = netMethod ? [netMethod] : IS_FIREFOX
+        ? ['win', 'page', 'gm', 'frame', 'plain']
+        : ['plain', 'win', 'gm', 'frame'];
     const errors = [];
     let lastRes = null;
     for (const m of order) {
@@ -3195,12 +3253,12 @@
 
   const isOurs = n => {
     const e = n.nodeType === 1 ? n : n.parentElement;
-    return !!e?.closest('.ragc-cat, .ragc-bar, .ragc-overlay, .ragc-toast, .ragc-pager, .ragc-dock, .ragc-lift');
+    return !!e?.closest('.ragc-cat, .ragc-bar, .ragc-overlay, .ragc-toast, .ragc-pager, .ragc-dock, .ragc-lift, .ragc-frame');
   };
 
   const mo = new MutationObserver(muts => {
     if (dragging) return;
-    if (muts.every(m => isOurs(m.target))) return;
+    if (muts.every(m => isOurs(m.target) || [...m.addedNodes, ...m.removedNodes].some(n => n.classList?.contains('ragc-frame')))) return;
     schedule();
   });
   mo.observe(document, { childList: true, subtree: true, characterData: true });
