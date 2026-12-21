@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RA Want to Play – Custom Categories
 // @namespace    ra-wtp-categories
-// @version      1.16.1
+// @version      1.17.0
 // @description  Sort your RetroAchievements "Want to Play Games" list into your own drag-and-drop categories, or automatically by genre or hub, in several switchable views (saved per device/browser).
 // @homepageURL  https://github.com/CaviarTheCatgirl/ra-wtp-categories
 // @supportURL   https://github.com/CaviarTheCatgirl/ra-wtp-categories/issues
@@ -12,6 +12,7 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_setClipboard
+// @grant        GM_info
 // @run-at       document-start
 // @sandbox      JavaScript
 // @inject-into  page
@@ -24,6 +25,14 @@
   const PATH = '/game-list/play';
   const KEY = 'ragc_state_v1';
   const UNCAT = '__uncat';
+  const REPO_URL = 'https://github.com/CaviarTheCatgirl/ra-wtp-categories';
+  const scriptVersion = () => {
+    try {
+      return GM_info.script.version;
+    } catch {
+      return '?';
+    }
+  };
   const LONG_PRESS_MS = 250;
 
   if (typeof Sortable === 'undefined') {
@@ -46,6 +55,8 @@
         id: String(c.id || newId()),
         name: String(c.name || 'Unnamed'),
         collapsed: !!c.collapsed,
+        // Turned off: the chip turns see-through and the category is left out of the list
+        hidden: !!c.hidden,
         games: (Array.isArray(c.games) ? c.games : [])
           .map(String)
           .filter(id => !seen.has(id) && seen.add(id)),
@@ -60,7 +71,7 @@
             : undefined,
       }));
     if (!cats.some(c => c.id === UNCAT)) {
-      cats.push({ id: UNCAT, name: 'Uncategorized', collapsed: false, games: [], shadows: [] });
+      cats.push({ id: UNCAT, name: 'Uncategorized', collapsed: false, hidden: false, games: [], shadows: [] });
     }
     return cats;
   }
@@ -181,6 +192,13 @@
   const ICON_PLUS =
     '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/></svg>';
 
+  const ICON_EYE =
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const ICON_EYE_OFF =
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-2.6 3.6M6.6 6.6C3.7 8.4 2 12 2 12s3.5 7 10 7c1.9 0 3.6-.6 5-1.5M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/></svg>';
+  const ICON_GITHUB =
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg>';
+
   const ICON_TAG =
     '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1.5"/></svg>';
 
@@ -258,6 +276,14 @@
         background:transparent; color:rgb(96 165 250); cursor:pointer; }
       .ragc-btn.ragc-active { border-style:solid !important; border-color:rgb(59 130 246 / .8) !important; }
       .ragc-chip { cursor:pointer; -webkit-touch-callout:none; }
+      /* Turned-off categories: see-through like a copy, left out of the list */
+      .ragc-chip.ragc-catoff { opacity:.4; transition:opacity .15s; }
+      .ragc-chip.ragc-catoff:hover { opacity:.75; }
+      .ragc-chip.ragc-catoff > span:first-child { text-decoration:line-through; text-decoration-thickness:1px; }
+      .ragc-dock-target.ragc-catoff { opacity:.45; }
+      .ragc-about { display:flex; align-items:center; gap:12px; font-size:14px; }
+      .ragc-about a { display:inline-flex; align-items:center; gap:6px; color:rgb(96 165 250); text-decoration:none; }
+      .ragc-about a:hover { text-decoration:underline; }
       .ragc-sep { width:1px; align-self:stretch; margin:8px 0; background:rgb(82 82 82); }
       .ragc-badge-fallback { font-size:13px; padding:1px 6px; border-radius:3px; background:rgb(30 41 59); }
       .ragc-icon { display:inline-flex; opacity:.5; padding:2px; margin:0 -2px; border-radius:3px; }
@@ -627,7 +653,12 @@
     dock.append(el('div', 'ragc-dock-title', 'Move to category'));
     for (const cat of state.categories) {
       const n = catCount(cat);
-      dock.append(dockTarget(cat.name, 'cat', { cat: cat.id, src: cat.src, badge: String(n) }));
+      const t = dockTarget(cat.name, 'cat', { cat: cat.id, src: cat.src, badge: String(n) });
+      if (cat.hidden) {
+        t.classList.add('ragc-catoff');
+        t.title = 'This category is turned off – the game will be moved there but not shown';
+      }
+      dock.append(t);
     }
     document.body.append(dock);
   }
@@ -675,7 +706,7 @@
   function flatList() {
     const out = [];
     for (const cat of state.categories) {
-      if (cat.collapsed) continue;
+      if (cat.collapsed || cat.hidden) continue;
       for (const id of cat.games) if (presentIds.has(id)) out.push({ id, cat });
     }
     return out;
@@ -985,12 +1016,21 @@
 
     const chips = el('div', 'ragc-chips');
     for (const cat of state.categories) {
-      const chip = el('div', btnClass('ragc-chip'));
+      const chip = el('div', btnClass('ragc-chip' + (cat.hidden ? ' ragc-catoff' : '')));
       chip.dataset.cat = cat.id;
       if (cat.src) chip.dataset.src = cat.src;
-      chip.title = 'Click to jump · long-press and drag to reorder';
+      chip.title = cat.hidden
+        ? 'Turned off – click to turn it back on · long-press and drag to reorder'
+        : 'Click to jump · long-press and drag to reorder';
       const n = catCount(cat);
       chip.append(el('span', null, cat.name), el('span', 'ragc-sep'), el('span', badgeClass(), String(n)));
+      chip.append(
+        iconBtn(
+          cat.hidden ? ICON_EYE_OFF : ICON_EYE,
+          cat.hidden ? 'Turn on (show in the list)' : 'Turn off (hide from the list)',
+          () => toggleCat(cat.id)
+        )
+      );
       chip.append(iconBtn(ICON_PENCIL, 'Rename', () => renameCat(cat.id)));
       if (cat.id !== UNCAT) chip.append(iconBtn(ICON_X, 'Delete category', () => deleteCat(cat.id), 'ragc-del'));
       chip.addEventListener('click', e => {
@@ -1041,11 +1081,22 @@
     renderBar();
   }
 
+  function toggleCat(catId) {
+    const cat = getCat(catId);
+    if (!cat) return;
+    cat.hidden = !cat.hidden;
+    save();
+    renderAll();
+    toast(cat.hidden ? `"${cat.name}" turned off` : `"${cat.name}" turned on`);
+  }
+
   function jumpTo(catId) {
     if (!state.customMode) setMode(true);
     const cat = getCat(catId);
-    if (cat && cat.collapsed) {
+    if (cat && (cat.collapsed || cat.hidden)) {
+      if (cat.hidden) toast(`"${cat.name}" turned on`);
       cat.collapsed = false;
+      cat.hidden = false;
       save();
     }
     view.page = pageOfCat(catId);
@@ -1196,7 +1247,8 @@
             null,
             { col: true }
           ),
-          formRow('Backup & reset', [exp, imp, el('span', 'ragc-spacer'), reset], 'Export all views, categories and settings to a file and import them on your other device – or reset to a clean start.')
+          formRow('Backup & reset', [exp, imp, el('span', 'ragc-spacer'), reset], 'Export all views, categories and settings to a file and import them on your other device – or reset to a clean start.'),
+          formRow('About', [aboutLine()], 'Updates install automatically through your userscript manager.')
         );
         return form;
       },
@@ -1210,6 +1262,17 @@
     if (layoutChanged) view.page = 0;
     renderAll();
     toast('Settings saved');
+  }
+
+  function aboutLine() {
+    const box = el('div', 'ragc-about');
+    const a = el('a');
+    a.href = REPO_URL;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.append(svg(ICON_GITHUB), el('span', null, 'GitHub'));
+    box.append(el('span', null, `Version ${scriptVersion()}`), a);
+    return box;
   }
 
   async function resetAll() {
@@ -1659,6 +1722,7 @@
       count = 0;
     };
     for (const cat of state.categories) {
+      if (cat.hidden) continue; // turned off: not in the list at all
       const ids = cat.games.filter(id => byId.has(id));
       const shown = cat.collapsed ? [] : ids;
       if (!shown.length) {
