@@ -17,13 +17,36 @@ A userscript that lets you sort your [RetroAchievements](https://retroachievemen
 
 3. Open your [Want to Play Games list](https://retroachievements.org/game-list/play). The category bar shows up under the filters.
 
-### Updates
+## Updating
 
-Your userscript manager updates the script automatically (usually about once a day). To get an update straight away:
-- **Tampermonkey:** Dashboard → *Check for userscript updates*
-- **Violentmonkey:** Dashboard → *Check for updates*
+Once the script is installed from the link above, it **updates itself**. Your userscript manager checks for a new version on its own, usually once a day, and installs it in the background. Your categories and settings are kept.
 
-> If you installed a version **older than 1.16** from a file, it has no update link and will never update by itself. Install it once more from the link above.
+To see which version you have, open **Settings** in the category bar. The **About** row at the bottom shows the version and a link back to this page.
+
+### Get an update right away
+
+- **Tampermonkey:** click the Tampermonkey icon in your browser toolbar → **Check for userscript updates**
+- **Violentmonkey:** open the dashboard → click the **Check for updates** (refresh) icon
+
+Then reload the RetroAchievements page.
+
+> A new version can take a few minutes to become available after it's published. If the check finds nothing, try again a little later.
+
+### How often it checks
+
+- **Tampermonkey:** Dashboard → **Settings** → *Script Update* → **Check Interval**. Make sure it isn't set to *Never*.
+- **Violentmonkey:** Dashboard → **Settings** → *Check for updates every … days*.
+
+### It never updates?
+
+Some older or hand-copied installs point to the wrong place, or don't point anywhere, so they never find an update. This applies if:
+- you installed a version **older than 1.16**,
+- you installed **1.16.0** (its update link had a placeholder name), or
+- you copied the code into a new script by hand.
+
+**Fix:** open the [install link](https://raw.githubusercontent.com/CaviarTheCatgirl/ra-wtp-categories/main/ra-wtp-categories.user.js) once more and click **Update** / **Reinstall**. Your categories stay. Updates are automatic from then on.
+
+Alternatively, in Tampermonkey open the script → its own **Settings** tab → *Updates*. Make sure **Check for updates** is ticked, and that **Update URL** is either empty or the install link above.
 
 ## Features
 
