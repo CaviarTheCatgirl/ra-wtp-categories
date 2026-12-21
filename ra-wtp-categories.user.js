@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RA Want to Play – Custom Categories
 // @namespace    ra-wtp-categories
-// @version      1.17.5
+// @version      1.18.0
 // @author       CaviarTheCatgirl
 // @description  Sort your RetroAchievements "Want to Play Games" list into your own drag-and-drop categories, or automatically by genre or hub, in several switchable views (saved per device/browser).
 // @homepageURL  https://github.com/CaviarTheCatgirl/ra-wtp-categories
@@ -14,6 +14,9 @@
 // @grant        GM_setValue
 // @grant        GM_setClipboard
 // @grant        GM_info
+// @grant        GM_xmlhttpRequest
+// @connect      retroachievements.org
+// @connect      self
 // @run-at       document-start
 // @sandbox      JavaScript
 // @inject-into  page
@@ -1415,22 +1418,63 @@
   };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-  // Requests to the site, sent as the page itself.
-  // Firefox runs userscripts as an extension content script: its plain fetch() comes from the
-  // extension's origin, so credentials:'same-origin' sends NO login cookie and the site answers with
-  // an empty / logged-out "Want to Play" list. content.fetch (Firefox only) sends the request as the
-  // page; credentials:'include' makes sure the cookie goes along either way.
-  const pageFetch = (url, opts = {}) => {
-    let f = window.fetch;
-    try {
+  // Requests to the site. Chrome: a normal fetch, as before. Firefox runs userscripts from the
+  // extension, so a plain fetch arrives without the login cookie or with a foreign origin, and the
+  // site answers 403. There the userscript manager's own request (GM_xmlhttpRequest) goes first,
+  // then the page's fetch, then the plain one. The first one that works is used from then on.
+  const IS_FIREFOX = /firefox/i.test(navigator.userAgent);
+  let netMethod = null;
+  const NET = {
+    gm: url =>
+      new Promise((resolve, reject) => {
+        if (typeof GM_xmlhttpRequest !== 'function') return reject(new Error('GM_xmlhttpRequest not available'));
+        GM_xmlhttpRequest({
+          method: 'GET',
+          url,
+          headers: { Accept: 'text/html' },
+          anonymous: false, // send the login cookie
+          timeout: 30000,
+          onload: r =>
+            resolve({ status: r.status, ok: r.status >= 200 && r.status < 300, url: r.finalUrl || url, text: r.responseText || '' }),
+          onerror: () => reject(new Error('network error')),
+          ontimeout: () => reject(new Error('timeout')),
+        });
+      }),
+    page: async url => {
       // eslint-disable-next-line no-undef
-      if (typeof content !== 'undefined' && content && typeof content.fetch === 'function') f = content.fetch.bind(content);
-    } catch {
-      /* not Firefox */
-    }
-    const abs = new URL(url, location.href).toString();
-    return f(abs, { credentials: 'include', ...opts });
+      if (typeof content === 'undefined' || !content || typeof content.fetch !== 'function') throw new Error('no content.fetch');
+      // eslint-disable-next-line no-undef
+      const r = await content.fetch(url, { credentials: 'include', headers: { Accept: 'text/html' } });
+      return { status: r.status, ok: r.ok, url: r.url, text: await r.text() };
+    },
+    plain: async url => {
+      const r = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'text/html' } });
+      return { status: r.status, ok: r.ok, url: r.url, text: await r.text() };
+    },
   };
+  // `good(response)` decides whether a method worked; otherwise the next one is tried.
+  async function httpGet(url, good = r => r.ok) {
+    const abs = new URL(url, location.href).toString();
+    const order = netMethod ? [netMethod] : IS_FIREFOX ? ['gm', 'page', 'plain'] : ['plain', 'gm'];
+    const errors = [];
+    let lastRes = null;
+    for (const m of order) {
+      try {
+        const r = await NET[m](abs);
+        lastRes = r;
+        if (good(r)) {
+          if (netMethod !== m) console.info('[RA Categories] loading pages with:', m);
+          netMethod = m;
+          return r;
+        }
+        errors.push(`${m}: HTTP ${r.status}${r.ok ? ' (no games in the answer – signed out?)' : ''}`);
+      } catch (e) {
+        errors.push(`${m}: ${e.message}`);
+      }
+    }
+    if (lastRes && netMethod) return lastRes; // known-good method, just a bad answer (e.g. 429): caller decides
+    throw new Error(errors.join(' · '));
+  }
 
   // How many games the list has with the current filters, or null if the page doesn't say.
   // Handles "340 of 1,200 games", "1–25 of 340 games", "Showing 1-25 of 340" and any
@@ -1487,11 +1531,15 @@
     const u = baseUrl();
     u.searchParams.set(param, String(n));
     if (size) u.searchParams.set(SIZE_PARAM, String(size));
-    const res = await pageFetch(u.toString(), { headers: { Accept: 'text/html' } });
+    let rows = [];
+    // Page 1 must contain games – an empty answer means that way of asking doesn't work (signed out)
+    const res = await httpGet(u.toString(), r => (r.ok && (rows = parseRows(r.text)).length > 0) || (r.ok && n > 1));
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    if (res.redirected && !new URL(res.url).pathname.replace(/\/+$/, '').endsWith(PATH))
-      throw new Error('redirected to ' + res.url + ' (not signed in?)');
-    const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+    return rows;
+  }
+
+  function parseRows(html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
     const t = doc.querySelector('main table.table-highlight') || doc.querySelector('main table');
     const rows = t?.tBodies[0] ? [...t.tBodies[0].rows] : [];
     return rows.map(r => [gameIdOf(r), r]).filter(([id]) => id);
@@ -2354,12 +2402,12 @@
   async function fetchPageInfo(id) {
     let res;
     for (let attempt = 0; ; attempt++) {
-      res = await pageFetch(`/game/${encodeURIComponent(id)}`, { headers: { Accept: 'text/html' } });
+      res = await httpGet(`/game/${encodeURIComponent(id)}`, r => r.ok || r.status === 404 || r.status === 429);
       if (res.status !== 429 || attempt >= 3) break;
       await sleep(4000 * (attempt + 1)); // the site asked us to slow down
     }
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+    const doc = new DOMParser().parseFromString(res.text, 'text/html');
     const info = { ...readGamePage(doc), at: Date.now() };
     pageInfo[id] = info;
     return info;
