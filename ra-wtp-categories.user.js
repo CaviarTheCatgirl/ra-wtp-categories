@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RA Want to Play – Custom Categories
 // @namespace    ra-wtp-categories
-// @version      1.17.2
+// @version      1.17.3
 // @author       CaviarTheCatgirl
 // @description  Sort your RetroAchievements "Want to Play Games" list into your own drag-and-drop categories, or automatically by genre or hub, in several switchable views (saved per device/browser).
 // @homepageURL  https://github.com/CaviarTheCatgirl/ra-wtp-categories
@@ -1411,9 +1411,26 @@
     pages: 0,
     error: null,
     param: GM_getValue('ragc_page_param', null),
-    bigPages: GM_getValue('ragc_big_pages', null), // true/false once tested
+    bigPages: GM_getValue('ragc_big_pages_v2', null), // true/false once tested
   };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  // Requests to the site, sent as the page itself.
+  // Firefox runs userscripts as an extension content script: its plain fetch() comes from the
+  // extension's origin, so credentials:'same-origin' sends NO login cookie and the site answers with
+  // an empty / logged-out "Want to Play" list. content.fetch (Firefox only) sends the request as the
+  // page; credentials:'include' makes sure the cookie goes along either way.
+  const pageFetch = (url, opts = {}) => {
+    let f = window.fetch;
+    try {
+      // eslint-disable-next-line no-undef
+      if (typeof content !== 'undefined' && content && typeof content.fetch === 'function') f = content.fetch.bind(content);
+    } catch {
+      /* not Firefox */
+    }
+    const abs = new URL(url, location.href).toString();
+    return f(abs, { credentials: 'include', ...opts });
+  };
 
   function readFilteredTotal() {
     const m = (document.querySelector('main')?.textContent || '').match(/([\d.,]+)\s+of\s+([\d.,]+)\s+games?/i);
@@ -1433,8 +1450,10 @@
     const u = baseUrl();
     u.searchParams.set(param, String(n));
     if (size) u.searchParams.set(SIZE_PARAM, String(size));
-    const res = await fetch(u.toString(), { credentials: 'same-origin', headers: { Accept: 'text/html' } });
+    const res = await pageFetch(u.toString(), { headers: { Accept: 'text/html' } });
     if (!res.ok) throw new Error('HTTP ' + res.status);
+    if (res.redirected && !new URL(res.url).pathname.replace(/\/+$/, '').endsWith(PATH))
+      throw new Error('redirected to ' + res.url + ' (not signed in?)');
     const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
     const t = doc.querySelector('main table.table-highlight') || doc.querySelector('main table');
     const rows = t?.tBodies[0] ? [...t.tBodies[0].rows] : [];
@@ -1572,9 +1591,10 @@
       // Page 1 – with 200 per page if the site accepts it (tested once, then remembered)
       let size = multi.bigPages === false ? 0 : BIG_PAGE;
       const first = await fetchPage(param, 1, size);
+      if (!first.length) throw new Error('page 1 came back empty');
       if (size && multi.bigPages === null) {
         multi.bigPages = first.length > siteCount;
-        GM_setValue('ragc_big_pages', multi.bigPages);
+        GM_setValue('ragc_big_pages_v2', multi.bigPages);
         if (!multi.bigPages) size = 0;
       }
       add(first, 1);
@@ -2289,10 +2309,7 @@
   async function fetchPageInfo(id) {
     let res;
     for (let attempt = 0; ; attempt++) {
-      res = await fetch(`/game/${encodeURIComponent(id)}`, {
-        credentials: 'same-origin',
-        headers: { Accept: 'text/html' },
-      });
+      res = await pageFetch(`/game/${encodeURIComponent(id)}`, { headers: { Accept: 'text/html' } });
       if (res.status !== 429 || attempt >= 3) break;
       await sleep(4000 * (attempt + 1)); // the site asked us to slow down
     }
