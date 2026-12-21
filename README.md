@@ -28,6 +28,7 @@ Your userscript manager updates the script automatically (usually about once a d
 ## Features
 
 - **Your own categories:** create, rename, delete and reorder them, and collapse the ones you don't need.
+- **Turn categories on/off:** click the eye on a category to hide it from the list. Its button stays in the bar, see-through, so you can turn it back on. This works for every category: yours, *Uncategorized* and auto-sorted ones.
 - **Drag & drop:** long-press a game or category, then drag it. A *Move to* panel appears while you drag, so you can drop a game straight into any category or onto the next or previous page.
 - **Auto-sort:** sort games by their **Genre** line, their **Misc.** line, or any kind of **hub** (series, developer, perspective …), read from each game's page.
 - **Copies:** a game that fits several categories can appear in all of them. One entry is the real one and the others are copies. You choose how copies look.
