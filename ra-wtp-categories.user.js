@@ -1,7 +1,8 @@
 // ==UserScript==
 // @name         RA Want to Play – Custom Categories
 // @namespace    ra-wtp-categories
-// @version      1.17.1
+// @version      1.17.2
+// @author       CaviarTheCatgirl
 // @description  Sort your RetroAchievements "Want to Play Games" list into your own drag-and-drop categories, or automatically by genre or hub, in several switchable views (saved per device/browser).
 // @homepageURL  https://github.com/CaviarTheCatgirl/ra-wtp-categories
 // @supportURL   https://github.com/CaviarTheCatgirl/ra-wtp-categories/issues
