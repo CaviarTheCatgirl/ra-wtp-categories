@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RA Want to Play – Custom Categories
 // @namespace    ra-wtp-categories
-// @version      1.17.0
+// @version      1.17.1
 // @description  Sort your RetroAchievements "Want to Play Games" list into your own drag-and-drop categories, or automatically by genre or hub, in several switchable views (saved per device/browser).
 // @homepageURL  https://github.com/CaviarTheCatgirl/ra-wtp-categories
 // @supportURL   https://github.com/CaviarTheCatgirl/ra-wtp-categories/issues
@@ -1650,11 +1650,11 @@
       if (!blocked(n)) n.setAttribute('data-ragc-sitepager', '');
     };
     hideBlock(main.querySelector('nav[aria-label="pagination"]'));
-    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT, {
-      acceptNode: t => (/rows\s+per\s+page/i.test(t.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP),
-    });
-    const t = walker.nextNode();
-    if (t) hideBlock(t.parentElement);
+    // Plain element search (a TreeWalker with a filter object fails in Firefox userscript sandboxes)
+    const label = [...main.querySelectorAll('*')].find(e =>
+      [...e.childNodes].some(n => n.nodeType === 3 && /rows\s+per\s+page/i.test(n.nodeValue))
+    );
+    if (label) hideBlock(label);
   }
 
   // Removing a game that isn't on the site's current page: open its page, then click the real ×.
@@ -3015,19 +3015,35 @@
       return;
     }
 
+    // A helper step that fails (e.g. a browser quirk) must never stop the list from being drawn
+    const safe = (name, fn, fallback) => {
+      try {
+        return fn();
+      } catch (e) {
+        console.warn(`[RA Categories] ${name} failed:`, e);
+        return fallback;
+      }
+    };
     ensureStyle();
-    ensureBar();
+    safe('toolbar', ensureBar);
     document.documentElement.classList.toggle('ragc-on', state.customMode);
     applyCopyStyle();
-    markSitePager();
-    handlePendingRemove();
-    const pagesChanged = checkPages();
+    safe('hiding the site pager', markSitePager);
+    safe('pending remove', handlePendingRemove);
+    const pagesChanged = safe('loading other pages', checkPages, false);
 
-    const sig = getSiteBody(table)?.innerHTML ?? '';
-    if (pagesChanged || sig !== lastSig || !table.querySelector(':scope > tbody.ragc-cat')) {
+    const siteBody = getSiteBody(table);
+    const sig = siteBody?.innerHTML ?? '';
+    // Redraw when the site rows changed, our rows are gone, or the rows were read before the site had filled them
+    const stale = (siteBody?.rows.length || 0) > 0 && presentIds.size === 0;
+    if (pagesChanged || sig !== lastSig || stale || !table.querySelector(':scope > tbody.ragc-cat')) {
       lastSig = sig;
-      renderTable(table);
-      renderBar();
+      try {
+        renderTable(table);
+      } catch (e) {
+        console.error('[RA Categories] Could not draw the categories:', e);
+      }
+      safe('toolbar', renderBar);
     }
     mo.takeRecords();
   }
