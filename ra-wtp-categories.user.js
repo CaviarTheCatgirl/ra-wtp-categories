@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RA Want to Play – Custom Categories
 // @namespace    ra-wtp-categories
-// @version      1.17.3
+// @version      1.17.4
 // @author       CaviarTheCatgirl
 // @description  Sort your RetroAchievements "Want to Play Games" list into your own drag-and-drop categories, or automatically by genre or hub, in several switchable views (saved per device/browser).
 // @homepageURL  https://github.com/CaviarTheCatgirl/ra-wtp-categories
@@ -1432,9 +1432,29 @@
     return f(abs, { credentials: 'include', ...opts });
   };
 
+  // How many games the list has with the current filters, or null if the page doesn't say.
+  // Handles "340 of 1,200 games", "1–25 of 340 games", "Showing 1-25 of 340" and any
+  // thousands separator (".", ",", "'", thin/no-break spaces – Firefox formats some of these differently).
   function readFilteredTotal() {
-    const m = (document.querySelector('main')?.textContent || '').match(/([\d.,]+)\s+of\s+([\d.,]+)\s+games?/i);
-    return m ? parseInt(m[1].replace(/[.,]/g, ''), 10) : null;
+    const txt = document.querySelector('main')?.textContent || '';
+    const N = "(\\d(?:[.,'\u2019\u00a0\u202f\u2009]?\\d)*)";
+    const num = v => parseInt(v.replace(/\D/g, ''), 10);
+    const ranged = txt.match(new RegExp(N + '\\s*[-\u2013\u2014]\\s*' + N + '\\s+of\\s+' + N, 'i'));
+    if (ranged) return num(ranged[3]); // "1–25 of 340" → 340
+    const m = txt.match(new RegExp(N + '\\s+of\\s+' + N + '\\s+games?', 'i'));
+    return m ? num(m[1]) : null; // "340 of 1,200 games" → 340 (filtered count)
+  }
+
+  // Does the site's own pager offer more than one page? (works even while it is hidden)
+  function siteHasMorePages() {
+    const nav = document.querySelector('main nav[aria-label="pagination"]');
+    if (!nav) return false;
+    const nums = [...nav.querySelectorAll('button, a')].map(b => parseInt(b.textContent.trim(), 10)).filter(n => n > 1);
+    if (nums.length) return true;
+    const next = [...nav.querySelectorAll('button, a')].find(b =>
+      /next/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.title || '') + ' ' + b.textContent)
+    );
+    return !!next && !next.disabled && next.getAttribute('aria-disabled') !== 'true';
   }
 
   function baseUrl() {
@@ -1541,8 +1561,10 @@
   // Returns true when the set of rows changed (so the view must be redrawn).
   function checkPages() {
     const siteCount = getSiteBody(getTable())?.rows.length || 0;
-    const total = readFilteredTotal();
-    if (total == null || siteCount === 0 || total <= siteCount) {
+    let total = readFilteredTotal();
+    const more = siteHasMorePages();
+    if (total != null && total <= siteCount) total = more ? null : total; // text and pager disagree: trust the pager
+    if (siteCount === 0 || (!more && (total == null || total <= siteCount))) {
       // Everything fits on one page – nothing to fetch
       const had = multi.rows.size > 0;
       multi.key = null;
@@ -1553,7 +1575,7 @@
       return had;
     }
     const base = baseUrl().search;
-    const key = base + '|' + total;
+    const key = base + '|' + (total ?? '?') + '|' + siteCount;
     if (multi.key === key || multi.loading) return false;
     multi.key = key;
 
@@ -1573,7 +1595,7 @@
     multi.silent = silent;
     multi.error = null;
     multi.done = 0;
-    multi.pages = Math.ceil(total / Math.max(1, siteCount));
+    multi.pages = total ? Math.ceil(total / Math.max(1, siteCount)) : 0; // 0 = not known yet
     updateStatus();
     const rows = new Map();
     const pageOf = new Map();
@@ -1599,18 +1621,23 @@
       }
       add(first, 1);
       const per = Math.max(1, first.length);
-      multi.pages = Math.max(1, Math.ceil(total / per));
+      multi.pages = total ? Math.max(1, Math.ceil(total / per)) : 0;
       multi.done = 1;
       updateStatus();
 
-      // Remaining pages, one at a time with a pause in between
-      for (let n = 2; n <= multi.pages; n++) {
+      // Remaining pages, one at a time with a pause in between – until the list runs out
+      // (also when the total couldn't be read from the page)
+      const MAX_PAGES = 500;
+      for (let n = 2; n <= (multi.pages || MAX_PAGES); n++) {
         await sleep(REQUEST_GAP_MS);
         const list = await fetchPage(param, n, size);
         if (!list.length) break;
+        const before = rows.size;
         add(list, n);
         multi.done = n;
         updateStatus();
+        if (rows.size === before) break; // site repeated the last page: we're past the end
+        if (!multi.pages && list.length < per) break; // a short page is the last one
       }
       if (!rows.size) throw new Error('no rows');
 
@@ -1652,8 +1679,9 @@
     if (!pr) return;
     const busy = multi.loading && !multi.silent;
     pr.classList.toggle('ragc-active', busy);
-    pr.style.width = busy && multi.pages ? `${Math.max(5, (100 * multi.done) / multi.pages)}%` : '0';
-    pr.title = busy ? `Loading all pages… ${multi.done}/${multi.pages}` : '';
+    const frac = multi.pages ? multi.done / multi.pages : 1 - 1 / (1 + multi.done / 3); // unknown total: creep towards 100 %
+    pr.style.width = busy ? `${Math.max(5, 100 * frac)}%` : '0';
+    pr.title = busy ? `Loading all pages… ${multi.done}/${multi.pages || '?'}` : '';
   }
 
   // Hide the site's own pager + "Rows per page" in the custom view.
