@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RA Want to Play – Custom Categories
 // @namespace    ra-wtp-categories
-// @version      1.19.0
+// @version      1.20.0
 // @author       CaviarTheCatgirl
 // @description  Sort your RetroAchievements "Want to Play Games" list into your own drag-and-drop categories, or automatically by genre or hub, in several switchable views (saved per device/browser).
 // @homepageURL  https://github.com/CaviarTheCatgirl/ra-wtp-categories
@@ -452,7 +452,7 @@
       .ragc-pg-gap { opacity:.5; padding:0 4px; }
 
       /* Category manager: a panel next to the list */
-      .ragc-mgr { position:fixed; top:0; right:0; bottom:0; z-index:9990; width:min(420px, 100vw); box-sizing:border-box;
+      .ragc-mgr { position:fixed; top:0; right:0; z-index:9990; height:100vh; height:100dvh; margin:0; overflow:hidden; width:min(420px, 100vw); box-sizing:border-box;
         display:flex; flex-direction:column; gap:10px; padding:14px 0 0; background:var(--ragc-panel, #161616);
         border-left:1px solid rgb(64 64 64 / .8); box-shadow:-14px 0 34px rgb(0 0 0 / .45); font-size:14px;
         animation:ragc-slide .18s cubic-bezier(.2,0,0,1); }
@@ -486,9 +486,10 @@
       .ragc-mghname:disabled { cursor:default; }
       .ragc-mcaret { transition:rotate .15s; }
       .ragc-closed .ragc-mcaret { rotate:-90deg; }
-      .ragc-mrow { display:flex; align-items:center; gap:8px; min-height:34px; padding:0 6px; border-radius:6px; }
+      .ragc-mrow { user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; display:flex; align-items:center; gap:8px; min-height:34px; padding:0 6px; border-radius:6px; }
       .ragc-mrow:hover, .ragc-mrow:focus-within { background:rgb(255 255 255 / .05); }
       .ragc-mrow.ragc-msel { background:color-mix(in srgb, var(--ragc-accent, rgb(59 130 246)) 14%, transparent); }
+      .ragc-mrow.ragc-chosen { background:color-mix(in srgb, var(--ragc-accent, rgb(59 130 246)) 22%, transparent); }
       .ragc-mrow.ragc-ghost { opacity:.3; }
       .ragc-mfloat { opacity:.96 !important; background:#262626 !important; color:rgb(229 229 229); font-size:14px;
         box-shadow:0 10px 26px rgb(0 0 0 / .6); }
@@ -769,16 +770,21 @@
     document.body.append(dock);
     // Long list: hold the game near the top or bottom edge of the panel to scroll it
     const d = dock;
+    edgeScroll(d, () => dock === d, highlightDock);
+  }
+
+  // While `alive()`, scroll `box` when the pointer is near its top or bottom edge
+  function edgeScroll(box, alive, onScroll) {
     const step = () => {
-      if (dock !== d) return;
-      const b = d.getBoundingClientRect();
-      if (lastPt && d.scrollHeight > d.clientHeight && lastPt.x >= b.left && lastPt.x <= b.right) {
+      if (!alive()) return;
+      const b = box.getBoundingClientRect();
+      if (lastPt && box.scrollHeight > box.clientHeight && lastPt.x >= b.left && lastPt.x <= b.right) {
         const up = b.top + 45 - lastPt.y;
         const down = lastPt.y - (b.bottom - 45);
         const by = up > 0 ? -Math.min(14, 3 + up / 4) : down > 0 ? Math.min(14, 3 + down / 4) : 0;
         if (by) {
-          d.scrollTop += by;
-          highlightDock();
+          box.scrollTop += by;
+          onScroll?.();
         }
       }
       requestAnimationFrame(step);
@@ -1350,7 +1356,8 @@
   function openManager() {
     ensureStyle();
     Object.assign(mgr, { q: '', show: 'all', editing: null, last: null });
-    const p = (mgr.el = el('aside', 'ragc-mgr'));
+    const p = (mgr.el = el('div', 'ragc-mgr')); // not <aside>: the site styles those
+    p.setAttribute('role', 'complementary');
     p.setAttribute('aria-label', 'Categories');
     // Keep keys (e.g. the site's "/" search shortcut) from leaking to the page
     p.addEventListener('keydown', e => {
@@ -1472,19 +1479,28 @@
       }
       out.push(box);
       if (state.mgr.sort === 'manual') {
-        mgr.sortables.push(
-          Sortable.create(box, {
-            ...baseDrag,
-            delay: 0, // the grip is only for dragging: no long press needed
-            handle: '.ragc-mgrip',
-            draggable: '.ragc-mrow',
-            direction: 'vertical',
-            fallbackOnBody: true,
-            fallbackClass: 'ragc-mfloat',
-            scrollSensitivity: 60,
-            ...dragEvents('manager'),
-          })
-        );
+        const sortable = Sortable.create(box, {
+          ...baseDrag,
+          filter: '.ragc-mi, input', // buttons, tick box and name field are not for dragging
+          preventOnFilter: false,
+          draggable: '.ragc-mrow',
+          direction: 'vertical',
+          fallbackOnBody: true,
+          fallbackClass: 'ragc-mfloat',
+          scroll: false, // edgeScroll does it: only the panel scrolls, not the page behind it
+          ...dragEvents('manager', {
+            onChoose: () => edgeScroll(mgr.list, () => dragging && !!mgr.el),
+          }),
+        });
+        // Hold anywhere on the row to pick it up (like games); the grip picks it up right away
+        for (const t of ['pointerdown', 'touchstart', 'mousedown']) {
+          box.addEventListener(
+            t,
+            e => sortable.option('delay', e.target.closest('.ragc-mgrip') ? 0 : LONG_PRESS_MS),
+            { capture: true, passive: true }
+          );
+        }
+        mgr.sortables.push(sortable);
       }
     }
     if (!groups.length) {
@@ -1565,7 +1581,7 @@
 
     if (state.mgr.sort === 'manual') {
       const grip = el('span', 'ragc-mgrip', '⠿');
-      grip.title = 'Drag to reorder';
+      grip.title = 'Drag to reorder (or hold anywhere on the row)';
       row.append(grip);
     }
 
@@ -1598,7 +1614,7 @@
 
     const name = el('button', 'ragc-mname', short);
     name.type = 'button';
-    name.title = `${cat.name}\n${cat.hidden ? 'Turned off – click to turn it on and jump to it' : 'Click to jump to it'}`;
+    name.title = `${cat.name}\n${cat.hidden ? 'Turned off – click to turn it on and jump to it' : 'Click to jump to it'}${state.mgr.sort === 'manual' ? ' · hold and drag to reorder' : ''}`;
     name.addEventListener('click', () => mgrJump(id));
 
     const acts = el('span', 'ragc-macts');
@@ -1772,6 +1788,8 @@
   // whole, only their order among each other changes. So this also works while grouped or filtered.
   function saveManagerOrder() {
     if (!mgr.list) return renderAll();
+    const rows = [...mgr.list.querySelectorAll('.ragc-mrow')].map(r => r.dataset.cat);
+    if (rows.join() === mgr.flat.join()) return renderAll(); // put back where it was
     withUndo('Order changed', () => {
       for (const box of mgr.list.querySelectorAll('.ragc-mgroup')) {
         const cats = [...box.querySelectorAll('.ragc-mrow')].map(r => getCat(r.dataset.cat)).filter(Boolean);
