@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RA Want to Play – Custom Categories
 // @namespace    ra-wtp-categories
-// @version      1.18.1
+// @version      1.19.0
 // @author       CaviarTheCatgirl
 // @description  Sort your RetroAchievements "Want to Play Games" list into your own drag-and-drop categories, or automatically by genre or hub, in several switchable views (saved per device/browser).
 // @homepageURL  https://github.com/CaviarTheCatgirl/ra-wtp-categories
@@ -69,6 +69,8 @@
         collapsed: !!c.collapsed,
         // Turned off: the chip turns see-through and the category is left out of the list
         hidden: !!c.hidden,
+        // Shown as a shortcut in the toolbar
+        pinned: !!c.pinned,
         games: (Array.isArray(c.games) ? c.games : [])
           .map(String)
           .filter(id => !seen.has(id) && seen.add(id)),
@@ -125,6 +127,13 @@
     s.hubMin = [1, 2, 3, 5, 10].includes(s.hubMin) ? s.hubMin : 2;
     // How copies look: 'faded' (+ "copy" tag), 'tag' (only the tag), 'plain' (exactly like a normal row)
     s.copyStyle = ['faded', 'tag', 'plain'].includes(s.copyStyle) ? s.copyStyle : 'faded';
+    // How the category manager shows things: sorting, grouping, folded groups
+    const m = s.mgr && typeof s.mgr === 'object' ? s.mgr : {};
+    s.mgr = {
+      sort: ['manual', 'name', 'size'].includes(m.sort) ? m.sort : 'manual',
+      group: m.group !== false,
+      closed: Array.isArray(m.closed) ? m.closed.map(String) : [],
+    };
     return s;
   }
 
@@ -156,7 +165,14 @@
     const { categories, ...rest } = state; // eslint-disable-line no-unused-vars
     return rest;
   }
+  // "Undo" is only offered until the next change, so it can never throw away something newer
+  let undoToast = null;
+  function dropUndo() {
+    undoToast?.remove();
+    undoToast = null;
+  }
   const save = () => {
+    dropUndo();
     cleanShadows();
     GM_setValue(KEY, serialize());
   };
@@ -208,6 +224,10 @@
     '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
   const ICON_EYE_OFF =
     '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-2.6 3.6M6.6 6.6C3.7 8.4 2 12 2 12s3.5 7 10 7c1.9 0 3.6-.6 5-1.5M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/></svg>';
+  const ICON_PIN =
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5M8 3h8l-1 7 3 4v2H6v-2l3-4z"/></svg>';
+  const ICON_LIST =
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>';
   const ICON_GITHUB =
     '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg>';
 
@@ -229,6 +249,7 @@
     const sys = findFilterButton();
     if (sys) {
       site.btn = sys.className;
+      document.documentElement.style.setProperty('--ragc-accent', getComputedStyle(sys).color);
       const pb = document.querySelector('main nav[aria-label="pagination"] button');
       if (pb) site.pageBtn = pb.className;
       site.plusSvg = sys.querySelector('svg')?.cloneNode(true) || null;
@@ -257,7 +278,10 @@
     const wrap = getTable()?.parentElement;
     if (wrap) {
       const bg = getComputedStyle(wrap).backgroundColor;
-      if (bg !== 'rgba(0, 0, 0, 0)') site.panelBg = bg;
+      if (bg !== 'rgba(0, 0, 0, 0)') {
+        site.panelBg = bg;
+        document.documentElement.style.setProperty('--ragc-panel', bg);
+      }
     }
   }
 
@@ -282,16 +306,10 @@
 
       .ragc-bar { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
       .ragc-bar.ragc-bar-fallback { background:#000; border-radius:6px; padding:10px; }
-      .ragc-chips { display:contents; }
       .ragc-btn { display:inline-flex; align-items:center; gap:8px; white-space:nowrap; user-select:none; -webkit-user-select:none; }
       .ragc-btn-fallback { height:36px; padding:0 14px; border:1px dashed rgb(82 82 82); border-radius:6px;
         background:transparent; color:rgb(96 165 250); cursor:pointer; }
       .ragc-btn.ragc-active { border-style:solid !important; border-color:rgb(59 130 246 / .8) !important; }
-      .ragc-chip { cursor:pointer; -webkit-touch-callout:none; }
-      /* Turned-off categories: see-through like a copy, left out of the list */
-      .ragc-chip.ragc-catoff { opacity:.4; transition:opacity .15s; }
-      .ragc-chip.ragc-catoff:hover { opacity:.75; }
-      .ragc-chip.ragc-catoff > span:first-child { text-decoration:line-through; text-decoration-thickness:1px; }
       .ragc-dock-target.ragc-catoff { opacity:.45; }
       .ragc-about { display:flex; align-items:center; gap:12px; font-size:14px; }
       .ragc-about a { display:inline-flex; align-items:center; gap:6px; color:rgb(96 165 250); text-decoration:none; }
@@ -433,6 +451,85 @@
       .ragc-pg-current { outline:1px solid rgb(96 165 250) !important; color:rgb(96 165 250); }
       .ragc-pg-gap { opacity:.5; padding:0 4px; }
 
+      /* Category manager: a panel next to the list */
+      .ragc-mgr { position:fixed; top:0; right:0; bottom:0; z-index:9990; width:min(420px, 100vw); box-sizing:border-box;
+        display:flex; flex-direction:column; gap:10px; padding:14px 0 0; background:var(--ragc-panel, #161616);
+        border-left:1px solid rgb(64 64 64 / .8); box-shadow:-14px 0 34px rgb(0 0 0 / .45); font-size:14px;
+        animation:ragc-slide .18s cubic-bezier(.2,0,0,1); }
+      @keyframes ragc-slide { from { translate:40px 0; opacity:0; } }
+      @media (min-width:1200px) { html.ragc-mgr-open body { padding-right:420px; } }
+      @media (prefers-reduced-motion:reduce) { .ragc-mgr { animation:none; } }
+      .ragc-mhead, .ragc-mline, .ragc-mtools { display:flex; align-items:center; gap:10px; padding:0 14px; }
+      .ragc-mhead { gap:8px; }
+      .ragc-mtitle { font-size:16px; }
+      .ragc-mtools { flex-wrap:wrap; gap:4px 16px; }
+      .ragc-mtools:empty { display:none; }
+      .ragc-mline .ragc-check { margin-left:auto; font-size:13px; white-space:nowrap; }
+      .ragc-mgr input[type="checkbox"] { appearance:auto; flex:none; width:15px; height:15px; margin:0; cursor:pointer;
+        accent-color:var(--ragc-accent, rgb(59 130 246)); }
+      .ragc-msearch, .ragc-mselect, .ragc-medit { box-sizing:border-box; height:34px; padding:0 10px; font-size:14px; color:inherit;
+        background:rgb(0 0 0 / .35); border:1px solid rgb(82 82 82); border-radius:6px; }
+      .ragc-msearch { margin:0 14px; flex:none; }
+      .ragc-mselect { height:30px; padding:0 6px; font-size:13px; width:auto; min-width:0; cursor:pointer; }
+      .ragc-mselect option { background:#161616; color:rgb(229 229 229); }
+      .ragc-medit { flex:1; min-width:0; height:28px; padding:0 8px; }
+      .ragc-msearch:focus, .ragc-mselect:focus-visible, .ragc-medit:focus { outline:none; box-shadow:none;
+        border-color:var(--ragc-accent, rgb(96 165 250)); }
+
+      .ragc-mlist { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:0 8px 14px;
+        border-top:1px solid rgb(64 64 64 / .6); }
+      .ragc-mgh { position:sticky; top:0; z-index:1; display:flex; align-items:center; gap:8px; height:36px; padding:0 6px;
+        background:var(--ragc-panel, #161616); }
+      .ragc-mghname { all:unset; flex:1; display:flex; align-items:center; gap:7px; font-weight:600; cursor:pointer;
+        color:var(--ragc-c, inherit); }
+      html.ragc-nocolor .ragc-mghname { color:inherit; }
+      .ragc-mghname:disabled { cursor:default; }
+      .ragc-mcaret { transition:rotate .15s; }
+      .ragc-closed .ragc-mcaret { rotate:-90deg; }
+      .ragc-mrow { display:flex; align-items:center; gap:8px; min-height:34px; padding:0 6px; border-radius:6px; }
+      .ragc-mrow:hover, .ragc-mrow:focus-within { background:rgb(255 255 255 / .05); }
+      .ragc-mrow.ragc-msel { background:color-mix(in srgb, var(--ragc-accent, rgb(59 130 246)) 14%, transparent); }
+      .ragc-mrow.ragc-ghost { opacity:.3; }
+      .ragc-mfloat { opacity:.96 !important; background:#262626 !important; color:rgb(229 229 229); font-size:14px;
+        box-shadow:0 10px 26px rgb(0 0 0 / .6); }
+      .ragc-mgrip { cursor:grab; opacity:.35; touch-action:none; user-select:none; -webkit-user-select:none; padding:4px 2px; }
+      .ragc-mrow:hover .ragc-mgrip { opacity:.8; }
+      .ragc-mname { all:unset; flex:1; min-width:0; align-self:stretch; display:block; line-height:34px; cursor:pointer;
+        overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .ragc-mname:hover { color:var(--ragc-accent, rgb(96 165 250)); }
+      .ragc-moff .ragc-mname, .ragc-moff .ragc-mcount { opacity:.45; }
+      .ragc-moff .ragc-mname { text-decoration:line-through; text-decoration-thickness:1px; }
+      .ragc-mcount { min-width:30px; text-align:right; font-variant-numeric:tabular-nums; opacity:.7; }
+      .ragc-macts { display:none; align-items:center; }
+      .ragc-mrow:hover .ragc-macts, .ragc-mrow:focus-within .ragc-macts { display:flex; }
+      @media (hover:none) { .ragc-macts { display:flex; }
+        .ragc-mname { line-height:1.3; padding:8px 0; white-space:normal; align-self:center; } }
+      .ragc-mi { all:unset; box-sizing:border-box; flex:none; display:inline-flex; align-items:center; justify-content:center;
+        width:26px; height:26px; border-radius:5px; cursor:pointer; opacity:.6; }
+      .ragc-mi:hover { opacity:1; background:rgb(255 255 255 / .1); }
+      .ragc-mi.ragc-mon { opacity:1; color:var(--ragc-accent, rgb(96 165 250)); }
+      .ragc-mi.ragc-mdel:hover { color:rgb(239 68 68); }
+      .ragc-mi:focus-visible, .ragc-mname:focus-visible, .ragc-mghname:focus-visible, .ragc-mbtn:focus-visible {
+        outline:2px solid var(--ragc-accent, rgb(96 165 250)); outline-offset:-2px; }
+      .ragc-mnone { padding:34px 14px; text-align:center; display:flex; flex-direction:column; gap:10px; align-items:center; }
+
+      .ragc-mbulk { padding:10px 14px 14px; border-top:1px solid rgb(82 82 82); background:rgb(255 255 255 / .04); }
+      .ragc-mbulktop { display:flex; align-items:center; gap:10px; margin-bottom:9px; }
+      .ragc-mbtns { display:flex; flex-wrap:wrap; gap:6px; }
+      .ragc-mbtn { all:unset; box-sizing:border-box; padding:5px 10px; font-size:13px; border-radius:6px; cursor:pointer;
+        border:1px solid rgb(82 82 82); }
+      .ragc-mbtn:hover { background:rgb(255 255 255 / .08); border-color:rgb(140 140 140); }
+      .ragc-mbtn:disabled { opacity:.35; pointer-events:none; }
+      .ragc-mbtn.ragc-mdanger { color:rgb(248 113 113); }
+
+      .ragc-mgr .ragc-linkbtn, .ragc-undo .ragc-linkbtn { color:var(--ragc-accent, rgb(96 165 250)); }
+      .ragc-undo { display:flex; align-items:center; gap:16px; }
+      html.ragc-mgr-open .ragc-toast { right:auto; left:20px; }
+      @media (max-width:759px) { html.ragc-mgr-open .ragc-toast { bottom:auto; top:12px; left:12px; right:12px; } }
+      tr.ragc-head { scroll-margin-top:90px; }
+      tr.ragc-head.ragc-flash > td { animation:ragc-flash 1.4s ease-out; }
+      @keyframes ragc-flash { 0%, 40% { background-color:color-mix(in srgb, var(--ragc-accent, rgb(96 165 250)) 30%, transparent); } }
+
       /* Settings dialog */
       .ragc-set-group { display:flex; flex-direction:column; gap:8px; }
       .ragc-set-label { font-size:12px; text-transform:uppercase; letter-spacing:.06em; opacity:.55; }
@@ -478,9 +575,6 @@
         scale:1; opacity:1; box-shadow:0 0 0 1px rgb(96 165 250 / 0); }
 
       .ragc-float-hidden { opacity:0 !important; }
-      .ragc-chip.ragc-ghost { opacity:.35; }
-      .ragc-float-chip { opacity:.93 !important; scale:1.06; box-shadow:0 10px 26px rgb(0 0 0 / .6);
-        transition:scale .15s ease !important; }
       /* Smooth fold-up of all categories while one is being moved */
       .ragc-cellwrap { overflow:hidden; max-height:var(--h, none);
         transition:max-height .28s cubic-bezier(.2,0,0,1), opacity .2s ease; }
@@ -601,7 +695,7 @@
 
   // ───────────────────────── Drag & drop plumbing ─────────────────────────
   let dragging = false;
-  let pendingSave = null; // 'table' | 'chips' | null
+  let pendingSave = null; // 'table' | 'manager' | null
   let finishTimer = null;
   let suppressClickUntil = 0;
   let lastPt = null;
@@ -663,7 +757,7 @@
       dock.append(el('div', 'ragc-dock-sep'));
     }
     dock.append(el('div', 'ragc-dock-title', 'Move to category'));
-    for (const cat of state.categories) {
+    for (const cat of [...state.categories].sort((a, b) => !!b.pinned - !!a.pinned)) {
       const n = catCount(cat);
       const t = dockTarget(cat.name, 'cat', { cat: cat.id, src: cat.src, badge: String(n) });
       if (cat.hidden) {
@@ -673,6 +767,23 @@
       dock.append(t);
     }
     document.body.append(dock);
+    // Long list: hold the game near the top or bottom edge of the panel to scroll it
+    const d = dock;
+    const step = () => {
+      if (dock !== d) return;
+      const b = d.getBoundingClientRect();
+      if (lastPt && d.scrollHeight > d.clientHeight && lastPt.x >= b.left && lastPt.x <= b.right) {
+        const up = b.top + 45 - lastPt.y;
+        const down = lastPt.y - (b.bottom - 45);
+        const by = up > 0 ? -Math.min(14, 3 + up / 4) : down > 0 ? Math.min(14, 3 + down / 4) : 0;
+        if (by) {
+          d.scrollTop += by;
+          highlightDock();
+        }
+      }
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
 
   function hideDock() {
@@ -895,7 +1006,7 @@
       const what = pendingSave;
       pendingSave = null;
       if (dockHit) applyDock(dockHit);
-      else if (what === 'chips') saveChipOrder();
+      else if (what === 'manager') saveManagerOrder();
       else if (what === 'table') saveFromDom();
       else renderAll();
     }, 0);
@@ -931,7 +1042,7 @@
   document.addEventListener(
     'click',
     e => {
-      if (Date.now() < suppressClickUntil && e.target.closest('.ragc-cat, .ragc-bar')) {
+      if (Date.now() < suppressClickUntil && e.target.closest('.ragc-cat, .ragc-bar, .ragc-mgr')) {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -941,7 +1052,6 @@
 
   // ───────────────────────── Category bar ─────────────────────────
   let bar = null;
-  let chipSortable = null;
   let presentIds = new Set();
 
   function findFilterRow() {
@@ -1007,10 +1117,6 @@
 
   function renderBar() {
     if (!bar) return;
-    if (chipSortable) {
-      chipSortable.destroy();
-      chipSortable = null;
-    }
     bar.replaceChildren();
 
     bar.append(
@@ -1026,37 +1132,25 @@
 
     bar.append(viewPicker());
 
-    const chips = el('div', 'ragc-chips');
-    for (const cat of state.categories) {
-      const chip = el('div', btnClass('ragc-chip' + (cat.hidden ? ' ragc-catoff' : '')));
-      chip.dataset.cat = cat.id;
-      if (cat.src) chip.dataset.src = cat.src;
-      chip.title = cat.hidden
-        ? 'Turned off – click to turn it back on · long-press and drag to reorder'
-        : 'Click to jump · long-press and drag to reorder';
-      const n = catCount(cat);
-      chip.append(el('span', null, cat.name), el('span', 'ragc-sep'), el('span', badgeClass(), String(n)));
-      chip.append(
-        iconBtn(
-          cat.hidden ? ICON_EYE_OFF : ICON_EYE,
-          cat.hidden ? 'Turn on (show in the list)' : 'Turn off (hide from the list)',
-          () => toggleCat(cat.id)
-        )
-      );
-      chip.append(iconBtn(ICON_PENCIL, 'Rename', () => renameCat(cat.id)));
-      if (cat.id !== UNCAT) chip.append(iconBtn(ICON_X, 'Delete category', () => deleteCat(cat.id), 'ragc-del'));
-      chip.addEventListener('click', e => {
-        if (!e.target.closest('.ragc-icon')) jumpTo(cat.id);
-      });
-      chips.append(chip);
-    }
-    bar.append(chips);
+    const manage = siteButton('Categories', 'Find, turn on/off, reorder, merge and delete your categories', toggleManager, {
+      icon: svg(ICON_LIST),
+      badge: String(state.categories.length),
+      extra: 'ragc-mgr-btn',
+    });
+    manage.setAttribute('aria-expanded', String(!!mgr.el));
+    bar.append(manage);
 
-    bar.append(
-      siteButton('Category', 'Add a category', addCat, {
-        icon: site.plusSvg ? site.plusSvg.cloneNode(true) : svg(ICON_PLUS),
-      })
-    );
+    // Shortcuts: only the categories pinned in the manager
+    for (const cat of state.categories.filter(c => c.pinned)) {
+      const chip = siteButton(cat.name, 'Jump to this category', () => jumpTo(cat.id), {
+        badge: String(catCount(cat)),
+        extra: 'ragc-chip',
+      });
+      if (cat.src) chip.dataset.src = cat.src;
+      if (cat.hidden) chip.style.opacity = '.5';
+      bar.append(chip);
+    }
+
     bar.append(
       siteButton('Auto-sort', 'Sort your games into categories by genre or by hub', openAutoSort, {
         icon: svg(ICON_TAG),
@@ -1069,21 +1163,6 @@
     bar.append(
       siteButton('Settings', 'View, page size, export / import', openSettings, { icon: svg(ICON_GEAR) })
     );
-
-    chipSortable = Sortable.create(chips, {
-      ...baseDrag,
-      draggable: '.ragc-chip',
-      fallbackOnBody: true,
-      fallbackClass: 'ragc-float-chip',
-      ...dragEvents('chips'),
-    });
-  }
-
-  function saveChipOrder() {
-    const order = [...bar.querySelectorAll('.ragc-chip')].map(c => c.dataset.cat);
-    state.categories.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-    save();
-    renderAll();
   }
 
   function setMode(on) {
@@ -1113,49 +1192,595 @@
     }
     view.page = pageOfCat(catId);
     renderAll();
-    getTable()
-      ?.querySelector(`:scope > tbody.ragc-cat[data-cat="${CSS.escape(catId)}"]`)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const head = getTable()?.querySelector(`:scope > tbody.ragc-cat[data-cat="${CSS.escape(catId)}"] > tr.ragc-head`);
+    if (!head) return;
+    head.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    head.classList.add('ragc-flash');
   }
 
   async function addCat() {
     const name = ((await modal({ title: 'New category', input: '', okText: 'Create' })) || '').trim();
-    if (!name) return;
+    if (name) createCat(name);
+  }
+
+  function createCat(name) {
     const idx = state.categories.findIndex(c => c.id === UNCAT);
-    state.categories.splice(idx < 0 ? state.categories.length : idx, 0, {
-      id: newId(),
-      name,
-      collapsed: false,
-      games: [],
+    const cat = { id: newId(), name, collapsed: false, hidden: false, pinned: false, games: [], shadows: [] };
+    state.categories.splice(idx < 0 ? state.categories.length : idx, 0, cat);
+    save();
+    renderAll();
+    toast(`"${name}" created`);
+    if (!mgr.el) return;
+    mgr.q = mgr.search.value = '';
+    renderManager();
+    mgr.list.querySelector(`[data-cat="${cat.id}"]`)?.scrollIntoView({ block: 'center' });
+  }
+
+  // ───────────────────────── Category manager (side panel) ─────────────────────────
+  // One place for everything about categories: find, jump, turn on/off, rename, pin, reorder,
+  // merge, delete – one at a time or many at once. The list stays usable next to it.
+  const mgr = {
+    el: null,
+    list: null,
+    count: null,
+    tools: null,
+    bulk: null,
+    search: null,
+    q: '',
+    show: 'all', // all | on | off | empty | pinned
+    sel: new Set(), // ticked category ids
+    last: null, // last ticked row, for Shift+click ranges
+    flat: [], // ids of the rows as shown, top to bottom
+    editing: null,
+    draft: '',
+    rendering: false,
+    sortables: [],
+  };
+  const NARROW = () => window.innerWidth < 760;
+
+  // "Super Mario World (Hacks)" → group "Hacks". Only for hub categories, and only when the ending
+  // is a kind of hub (or used at least twice), so "Sonic (1991)" doesn't become a group of its own.
+  const splitName = name => {
+    const m = name.match(/^(.+\S)\s*\(([^()]+)\)$/);
+    return m ? { base: m[1], type: m[2].trim() } : null;
+  };
+  function mgrGroups(cats) {
+    const uses = new Map();
+    for (const c of state.categories) {
+      const p = c.src === 'hub' && splitName(c.name);
+      if (p) uses.set(p.type, (uses.get(p.type) || 0) + 1);
+    }
+    const groups = new Map();
+    for (const cat of cats) {
+      let key = 'own';
+      let label = 'My own';
+      let short = cat.name;
+      if (cat.id === UNCAT) key = UNCAT;
+      else if (cat.src) {
+        key = cat.src;
+        label = KIND_NAME[cat.src];
+        const p = cat.src === 'hub' && splitName(cat.name);
+        if (p && (uses.get(p.type) > 1 || state.hubTypes.includes(p.type))) {
+          key = 'hub:' + p.type;
+          label = p.type;
+          short = p.base;
+        }
+      }
+      if (!groups.has(key)) groups.set(key, { key, label, src: cat.src, items: [] });
+      groups.get(key).items.push({ cat, short });
+    }
+    return [...groups.values()];
+  }
+
+  // Everything as the panel would show it without search/filter: groups in order of first appearance
+  function mgrLayout(cats) {
+    const { sort, group } = state.mgr;
+    const groups = group
+      ? mgrGroups(cats)
+      : [{ key: 'all', label: '', items: cats.map(cat => ({ cat, short: cat.name })) }];
+    const isUncat = x => (x.cat.id === UNCAT ? 1 : 0);
+    if (sort !== 'manual') {
+      const byName = (a, b) => a.short.localeCompare(b.short, undefined, { numeric: true, sensitivity: 'base' });
+      for (const g of groups) {
+        g.items.sort(
+          (a, b) => isUncat(a) - isUncat(b) || (sort === 'size' ? catCount(b.cat) - catCount(a.cat) : 0) || byName(a, b)
+        );
+      }
+    }
+    return groups;
+  }
+
+  function mgrFiltered() {
+    const words = mgr.q.toLowerCase().split(/\s+/).filter(Boolean);
+    return state.categories.filter(c => {
+      if (mgr.show === 'on' && c.hidden) return false;
+      if (mgr.show === 'off' && !c.hidden) return false;
+      if (mgr.show === 'empty' && catCount(c)) return false;
+      if (mgr.show === 'pinned' && !c.pinned) return false;
+      const n = c.name.toLowerCase();
+      return words.every(w => n.includes(w));
     });
-    save();
-    renderAll();
   }
 
-  async function renameCat(id) {
-    const cat = getCat(id);
-    if (!cat) return;
-    const name = ((await modal({ title: 'Rename category', input: cat.name, okText: 'Save' })) || '').trim();
-    if (!name || !getCat(id)) return;
-    getCat(id).name = name;
-    save();
-    renderAll();
+  function toggleManager() {
+    if (mgr.el) closeManager();
+    else openManager();
   }
 
-  async function deleteCat(id) {
-    const cat = getCat(id);
-    if (!cat || id === UNCAT) return;
+  function closeManager() {
+    if (!mgr.el) return;
+    mgr.sortables.forEach(s => s.destroy());
+    mgr.sortables = [];
+    mgr.editing = null;
+    mgr.sel.clear();
+    mgr.last = null;
+    mgr.rendering = true; // removing a focused field fires "blur"
+    mgr.el.remove();
+    mgr.rendering = false;
+    mgr.el = null;
+    document.documentElement.classList.remove('ragc-mgr-open');
+    bar?.querySelector('.ragc-mgr-btn')?.setAttribute('aria-expanded', 'false');
+  }
+
+  // A real <button> with an icon, so it also works with the keyboard
+  function mgrIcon(markup, title, onClick, cls = '') {
+    const b = el('button', 'ragc-mi ' + cls);
+    b.type = 'button';
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    b.append(svg(markup));
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function mgrSelect(title, options, value, onPick) {
+    const s = el('select', 'ragc-mselect');
+    s.title = title;
+    s.setAttribute('aria-label', title);
+    for (const [v, label] of options) {
+      const o = el('option', null, label);
+      o.value = v;
+      o.selected = v === value;
+      s.append(o);
+    }
+    s.addEventListener('change', () => onPick(s.value));
+    return s;
+  }
+
+  function openManager() {
+    ensureStyle();
+    Object.assign(mgr, { q: '', show: 'all', editing: null, last: null });
+    const p = (mgr.el = el('aside', 'ragc-mgr'));
+    p.setAttribute('aria-label', 'Categories');
+    // Keep keys (e.g. the site's "/" search shortcut) from leaking to the page
+    p.addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.key !== 'Escape') return;
+      if (mgr.q) {
+        mgr.q = mgr.search.value = '';
+        renderManager();
+      } else if (mgr.sel.size) {
+        mgr.sel.clear();
+        renderManager();
+      } else closeManager();
+    });
+
+    const head = el('div', 'ragc-mhead');
+    mgr.count = el('span', 'ragc-hint');
+    head.append(
+      el('strong', 'ragc-mtitle', 'Categories'),
+      mgr.count,
+      el('span', 'ragc-spacer'),
+      mgrIcon(ICON_PLUS, 'New category', () => addCat()),
+      mgrIcon(ICON_X, 'Close', closeManager)
+    );
+
+    mgr.search = el('input', 'ragc-msearch');
+    mgr.search.type = 'search';
+    mgr.search.placeholder = 'Find a category…  (Enter jumps to the first)';
+    mgr.search.setAttribute('aria-label', 'Find a category');
+    mgr.search.addEventListener('input', () => {
+      mgr.q = mgr.search.value.trim();
+      renderManager();
+      mgr.list.scrollTop = 0;
+    });
+    mgr.search.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && mgr.flat.length) mgrJump(mgr.flat[0]);
+    });
+
+    const set = (k, v) => {
+      state.mgr[k] = v;
+      save();
+      renderManager();
+    };
+    const line = el('div', 'ragc-mline');
+    line.append(
+      mgrSelect(
+        'Which categories to show here',
+        [['all', 'All'], ['on', 'Turned on'], ['off', 'Turned off'], ['empty', 'Empty'], ['pinned', 'Pinned']],
+        mgr.show,
+        v => {
+          mgr.show = v;
+          renderManager();
+        }
+      ),
+      mgrSelect(
+        'How to sort them here',
+        [['manual', 'List order'], ['name', 'A – Z'], ['size', 'Most games']],
+        state.mgr.sort,
+        v => set('sort', v)
+      ),
+      checkbox('Group by kind', state.mgr.group, v => set('group', v))
+    );
+
+    mgr.tools = el('div', 'ragc-mtools');
+    mgr.list = el('div', 'ragc-mlist');
+    mgr.bulk = el('div', 'ragc-mbulk');
+    p.append(head, mgr.search, line, mgr.tools, mgr.list, mgr.bulk);
+    document.body.append(p);
+    document.documentElement.classList.add('ragc-mgr-open');
+    bar?.querySelector('.ragc-mgr-btn')?.setAttribute('aria-expanded', 'true');
+    renderManager();
+    if (matchMedia('(hover: hover)').matches) mgr.search.focus(); // no keyboard popping up on phones
+  }
+
+  function mgrJump(id) {
+    if (NARROW()) closeManager(); // the panel covers the list there
+    jumpTo(id);
+  }
+
+  function renderManager() {
+    if (!mgr.el) return;
+    for (const id of [...mgr.sel]) if (!getCat(id)) mgr.sel.delete(id);
+    if (mgr.editing && !getCat(mgr.editing)) mgr.editing = null;
+    mgr.sortables.forEach(s => s.destroy());
+    mgr.sortables = [];
+
+    const all = state.categories;
+    const off = all.filter(c => c.hidden).length;
+    mgr.count.textContent = `${all.length}${off ? ` · ${off} off` : ''}`;
+
+    // Actions on the whole list
+    const tools = [];
+    if (all.some(c => !c.collapsed)) tools.push(linkBtn('Fold all', () => foldCats(all, true)));
+    if (all.some(c => c.collapsed)) tools.push(linkBtn('Unfold all', () => foldCats(all, false)));
+    if (off) tools.push(linkBtn('Turn all on', () => showCats(all, true)));
+    const order = mgrLayout(all).flatMap(g => g.items.map(x => x.cat.id));
+    if (order.some((id, i) => all[i].id !== id)) {
+      const b = linkBtn('Use this order in the list', () =>
+        withUndo('List rearranged', () => all.sort((a, b2) => order.indexOf(a.id) - order.indexOf(b2.id)))
+      );
+      b.title = 'Arrange the categories in your list exactly like they are shown here (groups and sorting)';
+      tools.push(b);
+    }
+    mgr.tools.replaceChildren(...tools);
+
+    // Rows
+    const filtering = !!mgr.q || mgr.show !== 'all';
+    const groups = mgrLayout(mgrFiltered());
+    const scroll = mgr.list.scrollTop;
+    mgr.flat = [];
+    const out = [];
+    for (const g of groups) {
+      const closed = !filtering && state.mgr.closed.includes(g.key);
+      if (state.mgr.group && g.key !== UNCAT) out.push(mgrGroupHead(g, closed, filtering));
+      if (closed) continue;
+      const box = el('div', 'ragc-mgroup');
+      for (const it of g.items) {
+        mgr.flat.push(it.cat.id);
+        box.append(mgrRow(it));
+      }
+      out.push(box);
+      if (state.mgr.sort === 'manual') {
+        mgr.sortables.push(
+          Sortable.create(box, {
+            ...baseDrag,
+            delay: 0, // the grip is only for dragging: no long press needed
+            handle: '.ragc-mgrip',
+            draggable: '.ragc-mrow',
+            direction: 'vertical',
+            fallbackOnBody: true,
+            fallbackClass: 'ragc-mfloat',
+            scrollSensitivity: 60,
+            ...dragEvents('manager'),
+          })
+        );
+      }
+    }
+    if (!groups.length) {
+      const none = el('div', 'ragc-mnone');
+      none.append(el('div', null, mgr.q ? `No category matches "${mgr.q}"` : 'No categories here'));
+      if (mgr.q) none.append(linkBtn(`Create "${mgr.q}"`, () => createCat(mgr.q)));
+      out.push(none);
+    }
+    mgr.rendering = true;
+    mgr.list.replaceChildren(...out);
+    mgr.rendering = false;
+    mgr.list.scrollTop = scroll;
+    const edit = mgr.list.querySelector('.ragc-medit');
+    if (edit) edit.focus({ preventScroll: true });
+    renderBulk();
+  }
+
+  function mgrGroupHead(g, closed, filtering) {
+    const ids = g.items.map(x => x.cat.id);
+    const h = el('div', 'ragc-mgh');
+    if (g.src) h.dataset.src = g.src;
+    const cb = el('input');
+    cb.type = 'checkbox';
+    const n = ids.filter(id => mgr.sel.has(id)).length;
+    cb.checked = n === ids.length;
+    cb.indeterminate = n > 0 && n < ids.length;
+    cb.title = `Select all in "${g.label}"`;
+    cb.setAttribute('aria-label', cb.title);
+    cb.addEventListener('change', () => {
+      ids.forEach(id => (cb.checked ? mgr.sel.add(id) : mgr.sel.delete(id)));
+      renderManager();
+    });
+    const name = el('button', 'ragc-mghname' + (closed ? ' ragc-closed' : ''));
+    name.type = 'button';
+    name.disabled = filtering;
+    name.setAttribute('aria-expanded', String(!closed));
+    name.append(el('span', 'ragc-mcaret', '▾'), el('span', null, g.label), el('span', 'ragc-hint', String(ids.length)));
+    name.addEventListener('click', () => {
+      const c = state.mgr.closed;
+      state.mgr.closed = closed ? c.filter(k => k !== g.key) : [...c, g.key];
+      save();
+      renderManager();
+    });
+    const anyOn = g.items.some(x => !x.cat.hidden);
+    h.append(
+      cb,
+      name,
+      mgrIcon(
+        anyOn ? ICON_EYE : ICON_EYE_OFF,
+        anyOn ? `Turn off all of "${g.label}"` : `Turn on all of "${g.label}"`,
+        () => showCats(g.items.map(x => x.cat), !anyOn)
+      )
+    );
+    return h;
+  }
+
+  function mgrRow({ cat, short }) {
+    const id = cat.id;
+    const row = el('div', 'ragc-mrow' + (cat.hidden ? ' ragc-moff' : '') + (mgr.sel.has(id) ? ' ragc-msel' : ''));
+    row.dataset.cat = id;
+    if (cat.src) row.dataset.src = cat.src;
+
+    const cb = el('input');
+    cb.type = 'checkbox';
+    cb.checked = mgr.sel.has(id);
+    cb.title = 'Select (Shift+click selects everything in between)';
+    cb.setAttribute('aria-label', `Select "${cat.name}"`);
+    cb.addEventListener('click', e => {
+      const on = cb.checked;
+      const a = mgr.flat.indexOf(mgr.last);
+      const b = mgr.flat.indexOf(id);
+      const range = e.shiftKey && a >= 0 ? mgr.flat.slice(Math.min(a, b), Math.max(a, b) + 1) : [id];
+      range.forEach(x => (on ? mgr.sel.add(x) : mgr.sel.delete(x)));
+      mgr.last = id;
+      setTimeout(renderManager, 0); // after the browser has finished ticking the box
+    });
+    row.append(cb);
+
+    if (state.mgr.sort === 'manual') {
+      const grip = el('span', 'ragc-mgrip', '⠿');
+      grip.title = 'Drag to reorder';
+      row.append(grip);
+    }
+
+    if (mgr.editing === id) {
+      const f = el('input', 'ragc-medit');
+      f.type = 'text';
+      f.maxLength = 60;
+      f.value = mgr.draft;
+      f.setAttribute('aria-label', 'New name');
+      let done = false;
+      const finish = ok => {
+        if (done || mgr.rendering) return;
+        done = true;
+        mgr.editing = null;
+        const name = f.value.trim();
+        const c = getCat(id);
+        if (ok && name && c && name !== c.name) withUndo(`Renamed to "${name}"`, () => (c.name = name));
+        else renderManager();
+      };
+      f.addEventListener('input', () => (mgr.draft = f.value));
+      f.addEventListener('blur', () => finish(true));
+      f.addEventListener('keydown', e => {
+        e.stopPropagation();
+        if (e.key === 'Enter') finish(true);
+        else if (e.key === 'Escape') finish(false);
+      });
+      row.append(f);
+      return row;
+    }
+
+    const name = el('button', 'ragc-mname', short);
+    name.type = 'button';
+    name.title = `${cat.name}\n${cat.hidden ? 'Turned off – click to turn it on and jump to it' : 'Click to jump to it'}`;
+    name.addEventListener('click', () => mgrJump(id));
+
+    const acts = el('span', 'ragc-macts');
+    acts.append(
+      mgrIcon(ICON_PIN, cat.pinned ? 'Unpin from the toolbar' : 'Pin to the toolbar', () => {
+        cat.pinned = !cat.pinned;
+        save();
+        renderBar();
+        renderManager();
+      }, cat.pinned ? 'ragc-mon' : ''),
+      mgrIcon(ICON_PENCIL, 'Rename', () => {
+        mgr.editing = id;
+        mgr.draft = cat.name;
+        renderManager();
+        mgr.list.querySelector('.ragc-medit')?.select();
+      })
+    );
+    if (id !== UNCAT) acts.append(mgrIcon(ICON_X, 'Delete', () => deleteCats([id]), 'ragc-mdel'));
+    row.append(
+      name,
+      acts,
+      mgrIcon(
+        cat.hidden ? ICON_EYE_OFF : ICON_EYE,
+        cat.hidden ? 'Turn on (show in the list)' : 'Turn off (hide from the list)',
+        () => toggleCat(id),
+        'ragc-meye'
+      ),
+      el('span', 'ragc-mcount', String(catCount(cat)))
+    );
+    return row;
+  }
+
+  // Bar at the bottom of the panel while categories are ticked
+  function renderBulk() {
+    const cats = state.categories.filter(c => mgr.sel.has(c.id));
+    mgr.bulk.style.display = cats.length ? '' : 'none';
+    if (!cats.length) return mgr.bulk.replaceChildren();
+    const unseen = cats.filter(c => !mgr.flat.includes(c.id)).length;
+    const real = cats.filter(c => c.id !== UNCAT);
+    const btn = (label, title, fn, { cls = '', off = false } = {}) => {
+      const b = el('button', 'ragc-mbtn ' + cls, label);
+      b.type = 'button';
+      b.title = title;
+      b.disabled = off;
+      b.addEventListener('click', fn);
+      return b;
+    };
+    const top = el('div', 'ragc-mbulktop');
+    top.append(
+      el('strong', null, `${cats.length} selected`),
+      el('span', 'ragc-hint', unseen ? `${unseen} of them not visible right now` : ''),
+      el('span', 'ragc-spacer'),
+      linkBtn('Clear', () => {
+        mgr.sel.clear();
+        renderManager();
+      })
+    );
+    const acts = el('div', 'ragc-mbtns');
+    acts.append(
+      btn('Show only these', 'Turn these on and every other category off', () => showOnly(cats)),
+      btn('Turn on', 'Show them in the list', () => showCats(cats, true), { off: cats.every(c => !c.hidden) }),
+      btn('Turn off', 'Hide them from the list', () => showCats(cats, false), { off: cats.every(c => c.hidden) }),
+      btn('Fold', 'Collapse them in the list', () => foldCats(cats, true), { off: cats.every(c => c.collapsed) }),
+      btn('Unfold', 'Open them in the list', () => foldCats(cats, false), { off: cats.every(c => !c.collapsed) }),
+      btn('Move to top', 'Put them first in the list', () => moveCats(cats, true)),
+      btn('Move to bottom', 'Put them last in the list', () => moveCats(cats, false)),
+      btn('Merge…', 'Combine them into one category', () => mergeCats(real), { off: real.length < 2 }),
+      btn('Delete…', 'Delete them', () => deleteCats(real.map(c => c.id)), { cls: 'ragc-mdanger', off: !real.length })
+    );
+    mgr.bulk.replaceChildren(top, acts);
+  }
+
+  // ── Actions (all of them can be undone) ──
+  const nCats = list => (list.length === 1 ? `"${list[0].name}"` : `${list.length} categories`);
+
+  function withUndo(msg, change) {
+    const before = JSON.stringify(serialize());
+    change();
+    save();
+    renderAll();
+    dropUndo();
+    const t = el('div', 'ragc-toast ragc-undo');
+    if (site.panelBg) t.style.backgroundColor = site.panelBg;
+    t.append(
+      el('span', null, msg),
+      linkBtn('Undo', () => {
+        dropUndo();
+        state = normalize(JSON.parse(before));
+        save();
+        renderAll();
+        toast('Undone');
+      })
+    );
+    document.body.append(t);
+    undoToast = t;
+    setTimeout(() => {
+      if (undoToast === t) dropUndo();
+    }, 9000);
+  }
+
+  function showCats(cats, on) {
+    withUndo(`${nCats(cats)} turned ${on ? 'on' : 'off'}`, () => cats.forEach(c => (c.hidden = !on)));
+  }
+
+  function showOnly(cats) {
+    view.page = 0;
+    withUndo(`Showing only ${nCats(cats)}`, () => state.categories.forEach(c => (c.hidden = !cats.includes(c))));
+  }
+
+  function foldCats(cats, fold) {
+    withUndo(`${nCats(cats)} ${fold ? 'folded' : 'unfolded'}`, () => cats.forEach(c => (c.collapsed = fold)));
+  }
+
+  function moveCats(cats, toTop) {
+    withUndo(`${nCats(cats)} moved to the ${toTop ? 'top' : 'bottom'}`, () => {
+      const rest = state.categories.filter(c => !cats.includes(c));
+      // "Bottom" still leaves Uncategorized last if it was last
+      const end = rest[rest.length - 1]?.id === UNCAT ? rest.length - 1 : rest.length;
+      rest.splice(toTop ? 0 : end, 0, ...cats);
+      state.categories = rest;
+    });
+  }
+
+  async function mergeCats(cats) {
+    const biggest = [...cats].sort((a, b) => catCount(b) - catCount(a))[0];
+    const name = (
+      (await modal({
+        title: `Merge ${cats.length} categories`,
+        message: `${cats.slice(0, 6).map(c => '• ' + c.name).join('\n')}${cats.length > 6 ? `\n… and ${cats.length - 6} more` : ''}\n\nAll their games end up in one category with this name:`,
+        input: biggest.name,
+        okText: 'Merge',
+      })) || ''
+    ).trim();
+    const target = getCat(biggest.id);
+    const others = cats.map(c => getCat(c.id)).filter(c => c && c !== target);
+    if (!name || !target || !others.length) return;
+    mgr.sel.clear();
+    withUndo(`Merged into "${name}"`, () => {
+      target.name = name;
+      for (const c of others) {
+        target.games.push(...c.games);
+        target.shadows.push(...c.shadows);
+      }
+      state.categories = state.categories.filter(c => !others.includes(c));
+    });
+  }
+
+  async function deleteCats(ids) {
+    const cats = ids.filter(id => id !== UNCAT).map(getCat).filter(Boolean);
+    if (!cats.length) return;
     const ok = await modal({
-      title: 'Delete category?',
-      message: `Do you really want to delete "${cat.name}"?\nIts games move to "${getCat(UNCAT).name}" – they stay on your Want to Play list.`,
+      title: cats.length === 1 ? 'Delete category?' : `Delete ${cats.length} categories?`,
+      message:
+        `${cats.slice(0, 6).map(c => '• ' + c.name).join('\n')}${cats.length > 6 ? `\n… and ${cats.length - 6} more` : ''}\n\n` +
+        `Games that also have a copy in another category stay there, the rest move to "${getCat(UNCAT).name}". Nothing is removed from your Want to Play list.`,
       okText: 'Delete',
       danger: true,
     });
-    if (!ok || !getCat(id)) return;
-    getCat(UNCAT).games.push(...getCat(id).games);
-    state.categories = state.categories.filter(c => c.id !== id);
-    save();
-    renderAll();
+    const gone = cats.map(c => getCat(c.id)).filter(Boolean);
+    if (!ok || !gone.length) return;
+    withUndo(`${nCats(gone)} deleted`, () => {
+      state.categories = state.categories.filter(c => !gone.includes(c));
+      for (const id of gone.flatMap(c => c.games)) {
+        const other = state.categories.find(c => c.id !== UNCAT && c.shadows.includes(id));
+        (other || getCat(UNCAT)).games.push(id); // save() drops the copy that became the real entry
+      }
+    });
+  }
+
+  // After dragging in the panel: the rows of each group keep the places they had in the list as a
+  // whole, only their order among each other changes. So this also works while grouped or filtered.
+  function saveManagerOrder() {
+    if (!mgr.list) return renderAll();
+    withUndo('Order changed', () => {
+      for (const box of mgr.list.querySelectorAll('.ragc-mgroup')) {
+        const cats = [...box.querySelectorAll('.ragc-mrow')].map(r => getCat(r.dataset.cat)).filter(Boolean);
+        const slots = cats.map(c => state.categories.indexOf(c)).sort((a, b) => a - b);
+        const next = [...state.categories];
+        slots.forEach((slot, i) => (next[slot] = cats[i]));
+        state.categories = next;
+      }
+    });
   }
 
   function exportJson() {
@@ -2061,7 +2686,7 @@
         del.addEventListener('click', e => {
           e.preventDefault();
           e.stopPropagation(); // don't collapse the category
-          deleteCat(cat.id);
+          deleteCats([cat.id]);
         });
         inner.append(el('span', 'ragc-spacer'), del);
       }
@@ -3159,6 +3784,7 @@
       renderTable(t);
     }
     renderBar();
+    renderManager();
     mo.takeRecords();
   }
 
@@ -3171,6 +3797,7 @@
     if (!onPage()) {
       document.documentElement.classList.remove('ragc-on');
       if (bar?.isConnected) bar.remove();
+      closeManager();
       mo.takeRecords();
       return;
     }
@@ -3213,6 +3840,7 @@
         console.error('[RA Categories] Could not draw the categories:', e);
       }
       safe('toolbar', renderBar);
+      safe('category manager', renderManager);
     }
     mo.takeRecords();
   }
@@ -3253,7 +3881,7 @@
 
   const isOurs = n => {
     const e = n.nodeType === 1 ? n : n.parentElement;
-    return !!e?.closest('.ragc-cat, .ragc-bar, .ragc-overlay, .ragc-toast, .ragc-pager, .ragc-dock, .ragc-lift, .ragc-frame');
+    return !!e?.closest('.ragc-cat, .ragc-bar, .ragc-mgr, .ragc-overlay, .ragc-toast, .ragc-pager, .ragc-dock, .ragc-lift, .ragc-frame');
   };
 
   const mo = new MutationObserver(muts => {
